@@ -26,7 +26,7 @@ public class Main extends Application {
         ///  twst for mondb
         ///  hello
         ///  i am the second one
-        MongoClient mongoClient = MongoClients.create(
+     /*   MongoClient mongoClient = MongoClients.create(
                 MongoClientSettings.builder().applyConnectionString(
                         new ConnectionString(
                                 "mongodb://localhost:27017/")).build());
@@ -34,7 +34,7 @@ public class Main extends Application {
         MongoDatabase database = mongoClient.getDatabase("mySchool");
         MongoCollection<Document> collection = database.getCollection("mySchool");
 
-
+*/
 
         IBooksDb booksDb = new IBooksDbMockImpl();
        // model

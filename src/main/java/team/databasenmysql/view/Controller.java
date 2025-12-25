@@ -327,7 +327,7 @@ public class Controller {
                     Platform.runLater(()->{
                         String text = String.format("Are you sure for delete this book ISBN:%s\n" +
                                 "TITLE: %s\n",book.getIsbn(),book.getTitle());
-                                 booksView.showAlertAndWait(text,ERROR);
+                        booksView.showAlertAndWait(text,ERROR);
                     });
                 } catch (Exception e) {
                     Platform.runLater(() -> {

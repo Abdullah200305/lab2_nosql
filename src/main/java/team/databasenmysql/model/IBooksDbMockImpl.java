@@ -5,7 +5,11 @@
  */
 package team.databasenmysql.model;
 
-
+import org.bson.Document;
+import com.mongodb.ConnectionString;
+import com.mongodb.MongoClientSettings;
+import com.mongodb.client.*;
+import static com.mongodb.client.model.Filters.*;
 import team.databasenmysql.model.exceptions.ConnectionException;
 import team.databasenmysql.model.exceptions.InsertException;
 import team.databasenmysql.model.exceptions.SelectException;
@@ -13,12 +17,10 @@ import team.databasenmysql.view.UpdateChoice;
 
 
 import java.sql.*;
-import java.sql.Date;
-import java.sql.DriverManager;
-import java.sql.SQLException;
 import java.util.ArrayList;
-
 import java.util.List;
+
+
 
 /**
  * Mock implementation of the IBooksDb interface.
@@ -31,10 +33,9 @@ import java.util.List;
  *
  */
 public class IBooksDbMockImpl implements IBooksDb {
-
-    /* private final List<Book> books; // the mock "database"*/
     private List<Book> books;
-    private Connection conn;
+    private MongoClient mongoClient;
+    private MongoDatabase db;
     private User user;
     /// by abody
     /**
@@ -45,9 +46,9 @@ public class IBooksDbMockImpl implements IBooksDb {
      * @throws ConnectionException if connection fails
      */
     public IBooksDbMockImpl() {
-        /* books = Arrays.asList(DATA);*/
         books = new ArrayList<>();
-        conn = null;
+        mongoClient = null;
+        db  = null;
         user = null;
     }
 
@@ -58,20 +59,18 @@ public class IBooksDbMockImpl implements IBooksDb {
      */
     @Override
     public boolean connect(String database) throws ConnectionException {
-        String user = "app_user"; // username (or use hardcoded values)
-
-        String pwd = "Batman@2003"; // password
-
-        String serverUrl = "jdbc:mysql://localhost:3306/" + database
-                + "?UseClientEnc=UTF8";
+        String urlServer = "mongodb://localhost:27017/";
         try {
-            conn = DriverManager.getConnection(serverUrl, user, pwd);
-
-        } catch (SQLException e) {
-            throw new ConnectionException("Database connection failed!");
+            mongoClient = MongoClients.create(
+                    MongoClientSettings.builder()
+                            .applyConnectionString(new ConnectionString(urlServer))
+                            .build());
+            db = mongoClient.getDatabase(database);
+        } catch (Exception e) {
+            throw new ConnectionException("Database connection failed!", e);
         }
         return true;
-    }
+        }
     /**
      * Disconnects from the database.
      *
@@ -80,10 +79,22 @@ public class IBooksDbMockImpl implements IBooksDb {
     @Override
     public void disconnect() throws ConnectionException {
         try {
+            if(mongoClient != null){
+                mongoClient.close();
+            }
+        }
+        catch (Exception e) {
+            throw new ConnectionException("Error closing MongoDB connection", e);
+        }
+
+
+        // old version
+       /* try {
+
             if (conn != null && !conn.isClosed()) conn.close();
         } catch (SQLException e) {
             throw new ConnectionException("Error closing database connection", e);
-        }
+        }*/
     }
 
 
@@ -97,20 +108,20 @@ public class IBooksDbMockImpl implements IBooksDb {
     @Override
     public List<Book> findBooksByTitle(String title) throws SelectException {
         List<Book> result = new ArrayList<>();
-        String sql = "SELECT TITLE, ISBN, PUBLISHED FROM T_BOOK WHERE TITLE LIKE ? ";
         try {
-            SQLrun(sql,"%"+title+"%");
-            title = title.trim().toLowerCase();
+            MongoCollection<Document> collection = db.getCollection("book");
+            FindIterable find = collection.find(regex("title",title,"i"));
+            noSQLrun(find);
             for (Book book : books) {
                 if (book.getTitle().toLowerCase().contains(title)) {
                     result.add(book);
                 }
             }
+            return result;
         }
-        catch (SQLException e) {
+        catch (Exception e){
             throw new SelectException("Could not search for books by title", e);
         }
-        return result;
     }
 
     /**
@@ -123,17 +134,18 @@ public class IBooksDbMockImpl implements IBooksDb {
     @Override
     public List<Book> findBooksByIsbn(String isbn) throws SelectException {
         List<Book> result = new ArrayList<>();
-        String sql = "SELECT TITLE, ISBN, PUBLISHED FROM T_BOOK WHERE ISBN = ?";
         try {
-            SQLrun(sql,isbn);
+            MongoCollection<Document> collection = db.getCollection("book");
+            FindIterable find = collection.find(eq("_id",isbn));
+            noSQLrun(find);
             isbn = isbn.trim().toLowerCase();
             for (Book book : books) {
-                if (book.getIsbn().toLowerCase().equals(isbn)) { // exact match
+                if (book.getIsbn().toLowerCase().equals(isbn)) {
                     result.add(book);
                 }
             }
         }
-        catch (SQLException e) {
+        catch (Exception e) {
             throw new SelectException("Could not search for books by title", e);
         }
         return result;
@@ -149,29 +161,25 @@ public class IBooksDbMockImpl implements IBooksDb {
     @Override
     public List<Book> findBooksByAuthor(String author_name) throws SelectException {
         List<Book> result = new ArrayList<>();
-        String sql = " SELECT b.TITLE, b.ISBN, b.PUBLISHED \n" +
-                "    FROM T_BOOK AS b \n" +
-                "    JOIN T_BOOK_AUTHOR AS a ON a.ISBN = b.ISBN \n" +
-                "    WHERE a.AUTHOR LIKE ?;";
-        try{
-        SQLrun(sql,"%"+author_name+"%");
-
-        author_name = author_name.trim().toLowerCase();
-        for (Book book : books) {
-            for (Authors auth : book.getAuthors()) {
-                if (auth.getAuthorName().toLowerCase().contains(author_name)) {
-                    result.add(book);
+        try {
+            MongoCollection<Document> collection = db.getCollection("book");
+            FindIterable find = collection.find(regex("authors.name",author_name,"i"));
+            noSQLrun(find);
+            author_name = author_name.trim().toLowerCase();
+            for (Book book : books) {
+                for (Authors auth : book.getAuthors()) {
+                    if (auth.getAuthorName().toLowerCase().contains(author_name)) {
+                        result.add(book);
+                    }
                 }
             }
+            return result;
         }
+        catch (Exception e) {
+            throw new SelectException("Could not search for books by title", e);
         }
-        catch (SQLException e) {
-        throw new SelectException("Could not search for books by title", e);
-        }
-        return result;
+
     }
-
-
 
     /**
      * Finds books that have a review with the specified grade.
@@ -180,28 +188,63 @@ public class IBooksDbMockImpl implements IBooksDb {
      * @return a list of books with at least one review of the given grade
      * @throws SelectException if a database error occurs
      */
+
     @Override
     public List<Book> findBooksByGrade(String grade) throws SelectException {
         List<Book> result = new ArrayList<>();
-        String sql = "SELECT b.TITLE, b.ISBN,b.PUBLISHED\n" +
-                     "FROM T_BOOK b\n" +
-                     "JOIN T_REVIEW r ON r.ISBN = b.ISBN\n" +
-                     "WHERE r.GRADE = ?;";
+
+        MongoCollection<Document> collection = db.getCollection("review");
+
+
+
+
+           /* if (user == null) {
+                FindIterable find = collection.distinct(and("full_name",user.getName()),eq(""));
+            } */
+         /*   else {*/
+
+          /*  }*/
+
+
+
         try {
-            SQLrun(sql,grade);
+            FindIterable find = collection.find(and(eq("full_name",user.getName()),eq(""));
+            noSQLrun(find);
             for (Book book : books) {
                 for (Review review : book.getReviews()){
-                       if (review.getGrade() == Grade.valueOf(grade.toUpperCase())) {
-                           result.add(book);
-                      }
+                    if (review.getGrade() == Grade.valueOf(grade.toUpperCase())) {
+                        result.add(book);
+                    }
+                }
+            }
+        }
+        catch (Exception e) {
+            throw new SelectException("Could not search for books by title", e);
+        }
+        return result;
+    }
+   /* @Override
+    public List<Book> findBooksByGrade(String grade) throws SelectException {
+        List<Book> result = new ArrayList<>();
+       *//* String sql = "SELECT b.TITLE, b.ISBN,b.PUBLISHED\n" +
+                "FROM T_BOOK b\n" +
+                "JOIN T_REVIEW r ON r.ISBN = b.ISBN\n" +
+                "WHERE r.GRADE = ?;";
+        try {
+        *//**//*    SQLrun(sql,grade);*//**//*
+            for (Book book : books) {
+                for (Review review : book.getReviews()){
+                    if (review.getGrade() == Grade.valueOf(grade.toUpperCase())) {
+                        result.add(book);
+                    }
                 }
             }
         }
         catch (SQLException e) {
             throw new SelectException("Could not search for books by title", e);
-        }
+        }*//*
         return result;
-    }
+    }*/
 
 
     /**
@@ -214,13 +257,11 @@ public class IBooksDbMockImpl implements IBooksDb {
     @Override
     public List<Book> findBooksByGenre(String genre) throws SelectException {
         List<Book> result = new ArrayList<>();
-        books.clear();
-        String sql ="SELECT b.TITLE, b.ISBN, b.PUBLISHED\n" +
-                    "FROM T_BOOK AS b\n" +
-                    "JOIN T_BOOK_GENRE AS g ON g.ISBN = b.ISBN\n"+
-                    "WHERE g.GENRE LIKE ?;";
         try {
-            SQLrun(sql,"%"+genre+"%");
+            MongoCollection<Document> collection = db.getCollection("book");
+            FindIterable find = collection.find(regex("genres",genre,"i"));
+            noSQLrun(find);
+
             genre = genre.trim().toLowerCase();
             for (Book book : books) {
                 for (String s : book.getGenres()) {
@@ -229,51 +270,51 @@ public class IBooksDbMockImpl implements IBooksDb {
                     }
                 }
             }
+            return result;
         }
-        catch (SQLException e) {
+        catch (Exception e) {
             throw new SelectException("Could not search for books by title", e);
         }
-        return result;
+
     }
 
 
 
-    private void SQLrun(String sql,String Target) throws SelectException,SQLException{
-        PreparedStatement st = null;
-        ResultSet rs = null;
+    private void noSQLrun(FindIterable find) throws SelectException{
         books.clear();
+        for (MongoCursor<Document> cursor = find.iterator(); cursor.hasNext();) {
+            Document doc = cursor.next();
+            Book b = new Book(
+                    doc.getString("_id"),
+                    doc.getString("title"),
+                    doc.getDate("published")
+            );
 
-        try{
-            st = conn.prepareStatement(sql);
-            st.setString(1, Target);
-            rs = st.executeQuery();
-            while (rs.next()) {
-                Book b = new Book(
-                        rs.getString("ISBN"),
-                        rs.getString("TITLE"),
-                        rs.getDate("PUBLISHED")
-                );
-                books.add(b);
+            List<Document> authorsDoc =  doc.getList("authors",Document.class);
+            if (authorsDoc != null) {
+                for (Document authorDoc : authorsDoc) {
+                    b.addAuthor(new Authors(0,  authorDoc.getString("name"),authorDoc.getDate("birthDate")));
+                }
             }
-            for (Book book : books) {
-                loadBookDetails(book);
+
+            List<String> genresDoc =  doc.getList("genres",String.class);
+            if (genresDoc != null) {
+                for (String genreDoc : genresDoc) {
+                    b.addGenre(genreDoc);
+                }
             }
-        }
-        catch (SQLException e) {
-            throw new SelectException("Could not search for book", e);
-        }
-        finally {
-                if(st!=null)st.close();
-                if(rs!=null)rs.close();
+            books.add(b);
         }
     }
-    private void loadBookDetails(Book book) throws SQLException {
+
+
+    private void loadBookDetails(Book book){
         loadAuthors(book);
         loadGenres(book);
         loadReview(book);
     }
-    private void loadAuthors(Book book) throws SQLException {
-        String sql = "SELECT AUTHOR, birthDate, AUTHORID FROM T_BOOK_AUTHOR WHERE ISBN = ?";
+    private void loadAuthors(Book book){
+       /* String sql = "SELECT AUTHOR, birthDate, AUTHORID FROM T_BOOK_AUTHOR WHERE ISBN = ?";
         PreparedStatement st = null;
         ResultSet rs = null;
         try{
@@ -296,11 +337,11 @@ public class IBooksDbMockImpl implements IBooksDb {
         finally {
             if(st!=null){st.close();}
             if(rs!=null){rs.close();}
-        }
+        }*/
 
     }
-    private void loadGenres(Book book) throws SQLException {
-        String sql = "SELECT GENRE FROM T_BOOK_GENRE WHERE ISBN = ?";
+    private void loadGenres(Book book){
+      /*  String sql = "SELECT GENRE FROM T_BOOK_GENRE WHERE ISBN = ?";
         PreparedStatement st = null;
         ResultSet rs = null;
         try{
@@ -317,10 +358,10 @@ public class IBooksDbMockImpl implements IBooksDb {
         finally {
             if(st!=null){st.close();}
             if(rs!=null){rs.close();}
-        }
+        }*/
     }
-    private void loadReview(Book book) throws SQLException {
-
+    private void loadReview(Book book){
+/*
         String sql;
         PreparedStatement st = null;
         ResultSet rs = null;
@@ -346,7 +387,7 @@ public class IBooksDbMockImpl implements IBooksDb {
         finally {
             if(st!=null){st.close();}
             if(rs!=null){rs.close();}
-        }
+        }*/
     }
 
     /**
@@ -359,24 +400,22 @@ public class IBooksDbMockImpl implements IBooksDb {
     @Override
     public User CheckUser(String User,String password){
         User result = null;
-        System.out.println(password);
-        String sql = String.format("SELECT FULL_NAME,PASSKODE,SSN\n" +
-                "FROM t_customer\n" +
-                "WHERE FULL_NAME = '%s'\n" +
-                "  AND PASSKODE = '%s';\n",User,password);
         try {
-            Statement statement = conn.createStatement();
-            ResultSet rs = statement.executeQuery(sql);
-            while (rs.next()){
-                result = new User(rs.getString(3),rs.getString(2),rs.getString(1));
+            MongoCollection<Document> collection = db.getCollection("user");
+            Document userInfo = collection.find(
+                    and(
+                            eq("full_name", User),
+                            eq("passkode", password)
+                    )
+            ).first();
+            if(userInfo!=null){
+                result = new User(userInfo.getString("full_name"),userInfo.getString("passkode"));
             }
-        } catch (SQLException e) {
+            user = result;
+            return result;
+        } catch (Exception e) {
             throw new RuntimeException(e);
         }
-        System.out.println(result);
-
-        user = result;
-        return result;
     };
 
     /**
@@ -387,17 +426,16 @@ public class IBooksDbMockImpl implements IBooksDb {
     @Override
     public List<Authors> bringAuthors(){
         List<Authors> result = new ArrayList<>();
-        String sql = "SELECT DISTINCT AUTHOR FROM T_BOOK_AUTHOR;";
-
-        try {
-            Statement st1 = conn.createStatement();
-            ResultSet rsAuthors = st1.executeQuery(sql);
-            while (rsAuthors.next()) {
-                String Author = rsAuthors.getString(1);
-                result.add(new Authors(Author));
+        try{
+                MongoCollection<Document> collection =db.getCollection("book");
+                MongoIterable<String> authorNames =
+                        collection.distinct("authors.name", String.class);
+                for (String name : authorNames) {
+                    result.add(new Authors(name));
+                }
             }
-        } catch (SQLException e) {
-        }
+            catch (Exception e) {
+            }
         return result;
     }
 
@@ -411,7 +449,7 @@ public class IBooksDbMockImpl implements IBooksDb {
      */
     @Override
     public Book InsertBook(Book book) throws InsertException {
-        String sqlBook = "INSERT INTO T_BOOK (ISBN, Title, Published) VALUES (?,?,?)";
+      /*  String sqlBook = "INSERT INTO T_BOOK (ISBN, Title, Published) VALUES (?,?,?)";
         String sqlGenre = "INSERT INTO T_BOOK_GENRE (ISBN, Genre) VALUES (?, ?)";
         String sqlAuthor = "INSERT INTO T_BOOK_AUTHOR (ISBN, Author) VALUES (?, ?)";
         try {
@@ -450,7 +488,7 @@ public class IBooksDbMockImpl implements IBooksDb {
 
         } catch (SQLException e) {
             throw new InsertException("Error inserting book! Try again.", e);
-        }
+        }*/
         return new Book(book.getIsbn(),book.getTitle(),book.getPublished());
     }
 
@@ -464,7 +502,8 @@ public class IBooksDbMockImpl implements IBooksDb {
      */
     @Override
     public Book DeleteBook(String isbn) {
-        String sql = String.format(
+        Book book = null;
+      /*  String sql = String.format(
                 "select ISBN,TITLE\n" +
                         "FROM t_BOOK \n" +
                         "WHERE ISBN = '%s';"
@@ -504,7 +543,7 @@ public class IBooksDbMockImpl implements IBooksDb {
             System.out.println("done");
         } catch (SQLException e) {
             throw new RuntimeException(e);
-        }
+        }*/
         return book;
     }
 
@@ -523,7 +562,7 @@ public class IBooksDbMockImpl implements IBooksDb {
     @Override
     public Book UppdateBook(UpdateChoice choiceValue, String newValue,String oldValue) throws SelectException {
 
-        String isbn = choiceValue.getIsbn();
+       /* String isbn = choiceValue.getIsbn();
         String sql = null;
         switch (choiceValue.getMode()) {
             case Title -> sql = "UPDATE T_BOOK SET TITLE = ? WHERE ISBN = '"+isbn+"'";
@@ -549,8 +588,9 @@ public class IBooksDbMockImpl implements IBooksDb {
         } catch (SQLException e) {
             e.printStackTrace();
             return null;
-        }
-        return  this.findBooksByIsbn(isbn).getFirst();
+        }*/
+        /* return  this.findBooksByIsbn(isbn).getFirst();*/
+        return  null;
     }
 
     /**
@@ -562,7 +602,7 @@ public class IBooksDbMockImpl implements IBooksDb {
      */
     @Override
     public Review insertReview(Review review, String isbn) throws InsertException {
-        String sql = "INSERT INTO T_REVIEW (SSN, ISBN, GRADE, REVIEWDATE, SUMMARY) VALUES (?, ?, ?, ?, ?)";
+       /* String sql = "INSERT INTO T_REVIEW (SSN, ISBN, GRADE, REVIEWDATE, SUMMARY) VALUES (?, ?, ?, ?, ?)";
         System.out.println(user.getSSN()+"  "+isbn+"  "+review.getGrade().toString()+"  "+review.getDate()+"  "+review.getSummary());
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
 
@@ -576,7 +616,7 @@ public class IBooksDbMockImpl implements IBooksDb {
 
         } catch (SQLException e) {
             throw new InsertException("Insert failed: " + e.getMessage());
-        }
+        }*/
         return new Review(review.getGrade(),review.getSummary(),review.getDate());
     }};
 
